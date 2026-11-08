@@ -48,6 +48,10 @@ pub fn is_cover_embedded(line: &str) -> bool {
     line.starts_with("[EmbedThumbnail]") && line.contains("Adding thumbnail")
 }
 
+pub fn is_subtitles_embedded(line: &str) -> bool {
+    line.starts_with("[EmbedSubtitle]") && line.contains("Embedding subtitles")
+}
+
 pub fn is_cover_warning(line: &str) -> bool {
     let lower = line.to_lowercase();
 
@@ -120,6 +124,15 @@ mod tests {
         ));
         assert!(!is_cover_embedded("[download] Adding thumbnail"));
         assert!(!is_cover_embedded("[EmbedThumbnail] nothing"));
+    }
+
+    #[test]
+    fn subtitles_embedded_marker() {
+        assert!(is_subtitles_embedded(
+            "[EmbedSubtitle] Embedding subtitles in \"a.mkv\""
+        ));
+        assert!(!is_subtitles_embedded("[download] Embedding subtitles"));
+        assert!(!is_subtitles_embedded("[EmbedSubtitle] nothing"));
     }
 
     #[test]

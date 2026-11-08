@@ -36,6 +36,7 @@ pub struct MediaInfo {
     pub site: String,
     pub formats: Vec<Format>,
     pub resolutions: Vec<Resolution>,
+    pub subtitles: Vec<crate::subtitles::Track>,
 }
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
@@ -144,6 +145,7 @@ pub fn parse(bytes: &[u8]) -> Result<MediaInfo, String> {
         site: nonempty(text(&root, "extractor_key")),
         formats,
         resolutions,
+        subtitles: crate::subtitles::parse_tracks(&root),
     })
 }
 impl Format {
@@ -343,6 +345,31 @@ mod tests {
                 .unwrap(),
             "18"
         );
+    }
+}
+
+#[cfg(test)]
+mod subtitle_info_tests {
+    use super::*;
+
+    #[test]
+    fn analysis_exposes_subtitle_tracks() {
+        let info = parse(
+            br#"{"formats":[{"format_id":"18","vcodec":"avc1","acodec":"aac"}],
+                "subtitles":{"ru":[{"ext":"vtt","name":"Russian"}]},
+                "automatic_captions":{"en":[{"ext":"vtt","name":"English"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.subtitles.len(), 2);
+        assert!(!info.subtitles[0].auto);
+        assert!(info.subtitles[1].auto);
+    }
+
+    #[test]
+    fn no_subtitles_is_empty_list() {
+        let info =
+            parse(br#"{"formats":[{"format_id":"18","vcodec":"avc1","acodec":"aac"}]}"#).unwrap();
+        assert!(info.subtitles.is_empty());
     }
 }
 

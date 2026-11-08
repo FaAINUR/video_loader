@@ -8,6 +8,7 @@ mod platform;
 mod progress;
 mod queue;
 mod rules;
+mod subtitles;
 mod ytdlp;
 
 use eframe::egui;

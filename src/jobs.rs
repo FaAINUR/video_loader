@@ -24,6 +24,7 @@ pub struct DownloadItem {
 
     pub cover_embedded: bool,
     pub cover_problem: bool,
+    pub subtitles_embedded: bool,
 
     pub running: Option<RunningDownload>,
 }
@@ -50,6 +51,7 @@ impl DownloadItem {
             logs: Vec::new(),
             cover_embedded: false,
             cover_problem: false,
+            subtitles_embedded: false,
             running: None,
         }
     }
@@ -84,6 +86,10 @@ impl DownloadItem {
             self.cover_problem = true;
         }
 
+        if progress::is_subtitles_embedded(&line) {
+            self.subtitles_embedded = true;
+        }
+
         self.message = line.clone();
         self.logs.push(line);
         trim_logs(&mut self.logs);
@@ -115,6 +121,10 @@ impl DownloadItem {
                 self.message = if self.spec.embed_cover && !self.cover_embedded {
                     "Видео сохранено, но yt-dlp не подтвердил \
                      встраивание обложки. Проверьте журнал."
+                        .to_owned()
+                } else if self.spec.subtitle_embed && !self.subtitles_embedded {
+                    "Видео сохранено, но yt-dlp не подтвердил \
+                     встраивание субтитров. Проверьте журнал."
                         .to_owned()
                 } else if self.spec.playlist {
                     "Обработка плейлиста завершена. Проверьте журнал.".to_owned()
@@ -166,6 +176,7 @@ impl DownloadItem {
         self.eta.clear();
         self.cover_embedded = false;
         self.cover_problem = false;
+        self.subtitles_embedded = false;
         self.message = "Ожидает повторного запуска.".to_owned();
         self.logs.push("--- Повторный запуск ---".to_owned());
         trim_logs(&mut self.logs);
@@ -190,6 +201,11 @@ impl DownloadItem {
             embed_cover: self.spec.embed_cover,
             save_cover: self.spec.save_cover,
             cover_embedded: self.cover_embedded,
+            subtitle_langs: self.spec.subtitle_langs.clone(),
+            subtitle_auto: self.spec.subtitle_auto,
+            subtitle_save: self.spec.subtitle_save,
+            subtitle_embed: self.spec.subtitle_embed,
+            subtitles_embedded: self.subtitles_embedded,
             output_dir: self.spec.output_dir.to_string_lossy().into_owned(),
             status: self.status,
             message: self.message.clone(),
@@ -222,6 +238,10 @@ impl DownloadItem {
                 proxy: job.proxy,
                 embed_cover: job.embed_cover,
                 save_cover: job.save_cover,
+                subtitle_langs: job.subtitle_langs,
+                subtitle_auto: job.subtitle_auto,
+                subtitle_save: job.subtitle_save,
+                subtitle_embed: job.subtitle_embed,
                 output_dir: PathBuf::from(job.output_dir),
             },
             audio_label: job.audio_label,
@@ -238,6 +258,7 @@ impl DownloadItem {
             logs: job.logs,
             cover_embedded: job.cover_embedded,
             cover_problem: false,
+            subtitles_embedded: job.subtitles_embedded,
             running: None,
         }
     }
@@ -618,5 +639,62 @@ mod analyzed_selection_tests {
         let json = serde_json::to_string(&item.to_saved(5)).unwrap();
         let restored = DownloadItem::from_saved(serde_json::from_str(&json).unwrap());
         assert_eq!(restored.spec.format_override.as_deref(), Some("137+140"));
+    }
+}
+
+#[cfg(test)]
+mod subtitle_storage_tests {
+    use super::*;
+
+    #[test]
+    fn subtitle_choice_survives_storage() {
+        let mut spec = sample_spec();
+        spec.subtitle_langs = vec!["ru".into(), "en".into()];
+        spec.subtitle_auto = true;
+        spec.subtitle_save = true;
+        spec.subtitle_embed = true;
+        let mut item = DownloadItem::new(1, spec, "Автоматически".into());
+        item.subtitles_embedded = true;
+        let json = serde_json::to_string(&item.to_saved(5)).unwrap();
+        let restored = DownloadItem::from_saved(serde_json::from_str(&json).unwrap());
+        assert_eq!(restored.spec.subtitle_langs, vec!["ru", "en"]);
+        assert!(restored.spec.subtitle_auto);
+        assert!(restored.spec.subtitle_save);
+        assert!(restored.spec.subtitle_embed);
+        assert!(restored.subtitles_embedded);
+    }
+
+    #[test]
+    fn old_history_has_no_subtitles() {
+        let json = r#"{
+            "id": 3, "url": "https://example.org/v",
+            "quality": "Best", "container": "Mkv",
+            "download_playlist": false, "audio_id": null,
+            "audio_label": "Автоматически", "browser": null,
+            "output_dir": "/tmp/v", "status": "Completed"
+        }"#;
+        let item = DownloadItem::from_saved(serde_json::from_str(json).unwrap());
+        assert!(item.spec.subtitle_langs.is_empty());
+        assert!(!item.spec.subtitle_save);
+        assert!(!item.spec.subtitle_embed);
+        assert!(!item.subtitles_embedded);
+    }
+
+    #[test]
+    fn unconfirmed_embedding_is_reported() {
+        let mut spec = sample_spec();
+        spec.subtitle_langs = vec!["ru".into()];
+        spec.subtitle_embed = true;
+        let mut item = DownloadItem::new(1, spec, "auto".into());
+        item.finish(Ok(()));
+        assert!(item.message.contains("субтитров"));
+
+        let mut spec = sample_spec();
+        spec.subtitle_langs = vec!["ru".into()];
+        spec.subtitle_embed = true;
+        let mut item = DownloadItem::new(1, spec, "auto".into());
+        item.apply_line("[EmbedSubtitle] Embedding subtitles in \"a.mkv\"".into());
+        item.finish(Ok(()));
+        assert_eq!(item.message, "Файл сохранён.");
     }
 }

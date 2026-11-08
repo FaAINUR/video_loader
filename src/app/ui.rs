@@ -360,6 +360,29 @@ impl App {
                                 }
                             }
 
+                            if !item.spec.subtitle_langs.is_empty() {
+                                ui.small(crate::subtitles::summary(
+                                    &item.spec.subtitle_langs,
+                                    item.spec.subtitle_save,
+                                    item.spec.subtitle_embed,
+                                ));
+
+                                if item.spec.subtitle_embed && item.status == Status::Completed {
+                                    if item.subtitles_embedded {
+                                        ui.small(
+                                            "Встраивание субтитров: \
+                                             подтверждено журналом yt-dlp.",
+                                        );
+                                    } else {
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(240, 120, 90),
+                                            "Встраивание субтитров не \
+                                             подтверждено журналом yt-dlp.",
+                                        );
+                                    }
+                                }
+                            }
+
                             if item.cover_problem {
                                 ui.colored_label(
                                     egui::Color32::from_rgb(240, 180, 90),
@@ -814,6 +837,71 @@ impl App {
                         ui.selectable_value(&mut self.track, Some(track.clone()), track);
                     }
                 });
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Субтитры").strong());
+        let audio_only = self.settings.quality == Quality::AudioMp3;
+        let webm_container = !audio_only && self.settings.container == VideoContainer::Webm;
+        if audio_only {
+            ui.small("Для режима «Только аудио (MP3)» субтитры недоступны.");
+        } else if info.subtitles.is_empty() {
+            ui.small("Источник не вернул субтитры для этого видео.");
+        } else {
+            if info.subtitles.iter().any(|track| track.auto)
+                && ui
+                    .checkbox(&mut self.sub_show_auto, "Показать автоматические субтитры")
+                    .changed()
+                && !self.sub_show_auto
+            {
+                self.sub_selected.retain(|code| {
+                    info.subtitles
+                        .iter()
+                        .any(|track| track.code == *code && !track.auto)
+                });
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("subtitle_languages")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for track in info
+                        .subtitles
+                        .iter()
+                        .filter(|track| !track.auto || self.sub_show_auto)
+                    {
+                        let mut selected = self.sub_selected.contains(&track.code);
+                        if ui.checkbox(&mut selected, track.label()).changed() {
+                            if !selected {
+                                self.sub_selected.retain(|code| *code != track.code);
+                            } else if self.sub_selected.len() < crate::subtitles::MAX_LANGUAGES {
+                                self.sub_selected.push(track.code.clone());
+                            }
+                        }
+                    }
+                });
+            ui.small(format!(
+                "Выбрано языков: {} из {}.",
+                self.sub_selected.len(),
+                crate::subtitles::MAX_LANGUAGES
+            ));
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.sub_save, "Сохранить отдельным файлом (srt)");
+                ui.add_enabled(
+                    !webm_container,
+                    egui::Checkbox::new(&mut self.sub_embed, "Встроить в видео"),
+                );
+            });
+            if webm_container {
+                ui.small(
+                    "Для WebM встраивание субтитров не поддерживается. \
+                     Выберите MKV или MP4 либо сохраняйте субтитры файлом.",
+                );
+            }
+            if self.sub_show_auto {
+                ui.small(
+                    "Автоматические субтитры могут не загрузиться: \
+                     сайт иногда отвечает ошибкой 429.",
+                );
+            }
         }
         let webm = self.settings.quality != Quality::AudioMp3
             && self.settings.container == VideoContainer::Webm;

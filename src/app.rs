@@ -6,6 +6,7 @@ use crate::jobs::{self, DownloadItem, MAX_HISTORY, SAVED_LOG_LINES};
 use crate::models::*;
 use crate::platform;
 use crate::rules;
+use crate::subtitles;
 use crate::ytdlp::{self, RunningDownload};
 use eframe::egui;
 use std::path::PathBuf;
@@ -53,6 +54,11 @@ pub struct App {
     audio_receiver: Option<Receiver<AudioResult>>,
     audio_status: String,
     show_audio_window: bool,
+
+    sub_selected: Vec<String>,
+    sub_show_auto: bool,
+    sub_save: bool,
+    sub_embed: bool,
 
     next_id: u64,
     items: Vec<DownloadItem>,
@@ -105,6 +111,11 @@ impl App {
             audio_status: String::new(),
             show_audio_window: false,
 
+            sub_selected: Vec::new(),
+            sub_show_auto: false,
+            sub_save: true,
+            sub_embed: false,
+
             next_id,
             items,
             queue_state,
@@ -129,6 +140,8 @@ impl App {
         self.selected_audio = None;
         self.temporary_audio_id = None;
         self.audio_status.clear();
+        self.sub_selected.clear();
+        self.sub_show_auto = false;
     }
 
     fn single_url(&self) -> Option<String> {
@@ -294,6 +307,26 @@ impl App {
             return;
         }
 
+        let subtitle_request = match subtitles::build_request(
+            self.media
+                .as_ref()
+                .map(|info| info.subtitles.as_slice())
+                .unwrap_or(&[]),
+            &self.sub_selected,
+            self.sub_save,
+            self.sub_embed,
+            self.settings.quality,
+            self.settings.container,
+            urls.len() == 1 && !self.settings.download_playlists,
+        ) {
+            Ok(request) => request,
+
+            Err(error) => {
+                self.notice = error;
+                return;
+            }
+        };
+
         let output_dir = match rules::resolve_output_dir(&self.settings.output_dir) {
             Ok(path) => path,
 
@@ -338,6 +371,10 @@ impl App {
                 proxy: rules::proxy_for(&self.settings, &url),
                 embed_cover: self.settings.embed_cover,
                 save_cover: self.settings.save_cover,
+                subtitle_langs: subtitle_request.langs.clone(),
+                subtitle_auto: subtitle_request.auto,
+                subtitle_save: subtitle_request.save,
+                subtitle_embed: subtitle_request.embed,
                 output_dir: output_dir.clone(),
             };
 

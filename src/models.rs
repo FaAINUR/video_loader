@@ -170,6 +170,10 @@ pub struct DownloadSpec {
     pub proxy: Option<String>,
     pub embed_cover: bool,
     pub save_cover: bool,
+    pub subtitle_langs: Vec<String>,
+    pub subtitle_auto: bool,
+    pub subtitle_save: bool,
+    pub subtitle_embed: bool,
     pub output_dir: PathBuf,
 }
 
@@ -196,6 +200,16 @@ pub struct SavedJob {
     pub save_cover: bool,
     #[serde(default)]
     pub cover_embedded: bool,
+    #[serde(default)]
+    pub subtitle_langs: Vec<String>,
+    #[serde(default)]
+    pub subtitle_auto: bool,
+    #[serde(default)]
+    pub subtitle_save: bool,
+    #[serde(default)]
+    pub subtitle_embed: bool,
+    #[serde(default)]
+    pub subtitles_embedded: bool,
     pub output_dir: String,
     pub status: Status,
     #[serde(default)]
@@ -217,6 +231,10 @@ pub fn sample_spec() -> DownloadSpec {
         proxy: None,
         embed_cover: false,
         save_cover: false,
+        subtitle_langs: Vec::new(),
+        subtitle_auto: false,
+        subtitle_save: false,
+        subtitle_embed: false,
         output_dir: PathBuf::from("/tmp/videos"),
     }
 }

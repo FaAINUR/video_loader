@@ -127,6 +127,20 @@ pub fn download_args(spec: &DownloadSpec) -> Vec<String> {
         args.push("jpg".to_owned());
     }
 
+    if spec.quality != Quality::AudioMp3
+        && !spec.playlist
+        && !spec.subtitle_langs.is_empty()
+        && (spec.subtitle_save || spec.subtitle_embed)
+    {
+        crate::subtitles::push_args(
+            &mut args,
+            &spec.subtitle_langs,
+            spec.subtitle_auto,
+            spec.subtitle_save,
+            spec.subtitle_embed,
+        );
+    }
+
     if spec.quality == Quality::AudioMp3 {
         for part in ["-x", "--audio-format", "mp3", "--audio-quality", "0"] {
             args.push(part.to_owned());
@@ -554,5 +568,86 @@ mod analyzed_format_tests {
         let args = download_args(&spec);
         let at = args.iter().position(|a| a == "-f").unwrap();
         assert_eq!(args[at + 1], "137+140");
+    }
+}
+
+#[cfg(test)]
+mod subtitle_args_tests {
+    use super::*;
+
+    fn value_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let index = args.iter().position(|arg| arg == flag)?;
+        args.get(index + 1).map(String::as_str)
+    }
+
+    fn has(args: &[String], flag: &str) -> bool {
+        args.iter().any(|arg| arg == flag)
+    }
+
+    fn spec(save: bool, embed: bool, auto: bool) -> DownloadSpec {
+        let mut spec = sample_spec();
+        spec.subtitle_langs = vec!["ru".to_owned(), "en".to_owned()];
+        spec.subtitle_auto = auto;
+        spec.subtitle_save = save;
+        spec.subtitle_embed = embed;
+        spec
+    }
+
+    #[test]
+    fn no_subtitle_flags_by_default() {
+        let args = download_args(&sample_spec());
+        for flag in [
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            "--convert-subs",
+            "--embed-subs",
+        ] {
+            assert!(!has(&args, flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn save_only_writes_file() {
+        let args = download_args(&spec(true, false, false));
+        assert!(has(&args, "--write-subs"));
+        assert!(!has(&args, "--write-auto-subs"));
+        assert!(!has(&args, "--embed-subs"));
+        assert_eq!(value_after(&args, "--sub-langs"), Some("ru,en"));
+        assert_eq!(value_after(&args, "--convert-subs"), Some("srt"));
+    }
+
+    #[test]
+    fn embed_only_does_not_keep_file() {
+        let args = download_args(&spec(false, true, false));
+        assert!(has(&args, "--embed-subs"));
+        assert!(!has(&args, "--write-subs"));
+    }
+
+    #[test]
+    fn both_and_auto() {
+        let args = download_args(&spec(true, true, true));
+        assert!(has(&args, "--write-subs"));
+        assert!(has(&args, "--write-auto-subs"));
+        assert!(has(&args, "--embed-subs"));
+    }
+
+    #[test]
+    fn mp3_and_playlist_ignore_subtitles() {
+        let mut mp3 = spec(true, true, false);
+        mp3.quality = Quality::AudioMp3;
+        assert!(!has(&download_args(&mp3), "--write-subs"));
+
+        let mut playlist = spec(true, true, false);
+        playlist.playlist = true;
+        assert!(!has(&download_args(&playlist), "--write-subs"));
+    }
+
+    #[test]
+    fn url_stays_last_with_subtitles() {
+        let args = download_args(&spec(true, true, true));
+        let n = args.len();
+        assert_eq!(args[n - 2], "--");
+        assert_eq!(args[n - 1], "https://example.org/video");
     }
 }
