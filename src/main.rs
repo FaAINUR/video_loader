@@ -3,6 +3,7 @@ mod dependencies;
 mod diagnostics;
 mod jobs;
 mod media;
+mod merge;
 mod models;
 mod platform;
 mod progress;

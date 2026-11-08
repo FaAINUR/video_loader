@@ -262,6 +262,9 @@ impl App {
             });
         });
 
+        ui.add_space(12.0);
+        self.show_merge_panel(ui);
+
         ui.add_space(18.0);
         ui.heading("Очередь и история");
         ui.small(

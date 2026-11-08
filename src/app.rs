@@ -1,5 +1,6 @@
 //! Состояние приложения и действия. Отрисовка находится в app/ui.rs.
 
+mod merge_panel;
 mod ui;
 
 use crate::jobs::{self, DownloadItem, MAX_HISTORY, SAVED_LOG_LINES};
@@ -69,6 +70,8 @@ pub struct App {
     install_confirmation: bool,
     install_packages: Vec<String>,
     install_receiver: Option<Receiver<Result<(), String>>>,
+
+    merge: merge_panel::MergeState,
 }
 
 impl App {
@@ -124,6 +127,8 @@ impl App {
             install_confirmation: false,
             install_packages: Vec::new(),
             install_receiver: None,
+
+            merge: merge_panel::MergeState::default(),
         }
     }
 
@@ -597,11 +602,13 @@ impl eframe::App for App {
         self.poll_downloads();
         self.poll_folder_selection();
         self.poll_dependencies();
+        self.poll_merge();
 
         let busy = self.audio_receiver.is_some()
             || self.folder_receiver.is_some()
             || self.dependency_receiver.is_some()
             || self.install_receiver.is_some()
+            || self.merge_busy()
             || self.items.iter().any(|item| {
                 item.running.is_some()
                     || (!self.queue_state.paused && item.status == Status::Waiting)
