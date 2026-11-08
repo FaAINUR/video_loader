@@ -152,6 +152,10 @@ pub fn download_args(spec: &DownloadSpec) -> Vec<String> {
         args.push(spec.container.extension().to_owned());
     }
 
+    if spec.quality != Quality::AudioMp3 && !spec.extra_audio_ids.is_empty() {
+        args.push("--audio-multistreams".to_owned());
+    }
+
     args.push("-f".to_owned());
     args.push(
         spec.format_override.clone().unwrap_or_else(|| {
@@ -649,5 +653,36 @@ mod subtitle_args_tests {
         let n = args.len();
         assert_eq!(args[n - 2], "--");
         assert_eq!(args[n - 1], "https://example.org/video");
+    }
+}
+
+#[cfg(test)]
+mod multi_audio_args_tests {
+    use super::*;
+
+    fn has(args: &[String], flag: &str) -> bool {
+        args.iter().any(|arg| arg == flag)
+    }
+
+    #[test]
+    fn multistreams_only_with_extra_audio() {
+        assert!(!has(&download_args(&sample_spec()), "--audio-multistreams"));
+
+        let mut spec = sample_spec();
+        spec.audio_id = Some("a1".into());
+        spec.extra_audio_ids = vec!["a2".into()];
+        spec.format_override = Some("v1+a1+a2".into());
+        let args = download_args(&spec);
+        assert!(has(&args, "--audio-multistreams"));
+        let at = args.iter().position(|a| a == "-f").unwrap();
+        assert_eq!(args[at + 1], "v1+a1+a2");
+    }
+
+    #[test]
+    fn mp3_never_uses_multistreams() {
+        let mut spec = sample_spec();
+        spec.quality = Quality::AudioMp3;
+        spec.extra_audio_ids = vec!["a2".into()];
+        assert!(!has(&download_args(&spec), "--audio-multistreams"));
     }
 }

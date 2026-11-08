@@ -193,6 +193,7 @@ impl DownloadItem {
             container: self.spec.container,
             download_playlist: self.spec.playlist,
             audio_id: self.spec.audio_id.clone(),
+            extra_audio_ids: self.spec.extra_audio_ids.clone(),
             format_override: self.spec.format_override.clone(),
             audio_label: self.audio_label.clone(),
             title: self.title.clone(),
@@ -233,6 +234,7 @@ impl DownloadItem {
                 container: job.container,
                 playlist: job.download_playlist,
                 audio_id: job.audio_id,
+                extra_audio_ids: job.extra_audio_ids,
                 format_override: job.format_override,
                 browser: job.browser,
                 proxy: job.proxy,
@@ -696,5 +698,36 @@ mod subtitle_storage_tests {
         item.apply_line("[EmbedSubtitle] Embedding subtitles in \"a.mkv\"".into());
         item.finish(Ok(()));
         assert_eq!(item.message, "Файл сохранён.");
+    }
+}
+
+#[cfg(test)]
+mod extra_audio_storage_tests {
+    use super::*;
+
+    #[test]
+    fn extra_audio_survives_storage() {
+        let mut spec = sample_spec();
+        spec.audio_id = Some("a1".into());
+        spec.extra_audio_ids = vec!["a2".into(), "a3".into()];
+        let item = DownloadItem::new(1, spec, "Русский, Английский".into());
+        let json = serde_json::to_string(&item.to_saved(5)).unwrap();
+        let restored = DownloadItem::from_saved(serde_json::from_str(&json).unwrap());
+        assert_eq!(restored.spec.audio_id.as_deref(), Some("a1"));
+        assert_eq!(restored.spec.extra_audio_ids, vec!["a2", "a3"]);
+    }
+
+    #[test]
+    fn old_history_has_no_extra_audio() {
+        let json = r#"{
+            "id": 3, "url": "https://example.org/v",
+            "quality": "Best", "container": "Mkv",
+            "download_playlist": false, "audio_id": "251",
+            "audio_label": "Русский", "browser": null,
+            "output_dir": "/tmp/v", "status": "Completed"
+        }"#;
+        let item = DownloadItem::from_saved(serde_json::from_str(json).unwrap());
+        assert_eq!(item.spec.audio_id.as_deref(), Some("251"));
+        assert!(item.spec.extra_audio_ids.is_empty());
     }
 }

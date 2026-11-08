@@ -805,38 +805,52 @@ impl App {
                     self.settings.quality = Quality::AudioMp3;
                 }
             });
-        let previous = self.language.clone();
-        egui::ComboBox::from_id_salt("audio_language")
-            .selected_text(
-                self.language
-                    .as_deref()
-                    .map(crate::media::language_label)
-                    .unwrap_or_else(|| "Озвучка: автоматически".into()),
-            )
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.language, None, "Автоматически");
-                for language in info.languages() {
-                    ui.selectable_value(
-                        &mut self.language,
-                        Some(language.clone()),
-                        crate::media::language_label(&language),
-                    );
-                }
-            });
-        if self.language != previous {
-            self.track = self
-                .language
-                .as_deref()
-                .and_then(|l| info.tracks(l).into_iter().next());
-        }
-        if let Some(language) = self.language.as_deref() {
-            egui::ComboBox::from_id_salt("audio_track")
-                .selected_text(self.track.as_deref().unwrap_or("Автоматически"))
-                .show_ui(ui, |ui| {
-                    for track in info.tracks(language) {
-                        ui.selectable_value(&mut self.track, Some(track.clone()), track);
+        ui.separator();
+        ui.label(egui::RichText::new("Озвучка").strong());
+        let audio_pairs = info.audio_pairs();
+        if audio_pairs.is_empty() {
+            ui.small(
+                "Источник не вернул отдельных аудиодорожек: будет использован звук по умолчанию.",
+            );
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("audio_tracks")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for pair in &audio_pairs {
+                        let mut picked = self.audio_picks.contains(pair);
+                        let label =
+                            format!("{} · {}", crate::media::language_label(&pair.0), pair.1);
+                        if ui.checkbox(&mut picked, label).changed() {
+                            if !picked {
+                                self.audio_picks.retain(|known| known != pair);
+                            } else if self.audio_picks.len() < MAX_AUDIO_TRACKS {
+                                self.audio_picks.push(pair.clone());
+                            }
+                        }
                     }
                 });
+            if self.audio_picks.is_empty() {
+                ui.small("Ничего не выбрано: озвучка выберется автоматически.");
+            } else {
+                ui.small(format!(
+                    "Выбрано дорожек: {} из {}. Первая выбранная становится основной.",
+                    self.audio_picks.len(),
+                    MAX_AUDIO_TRACKS
+                ));
+            }
+            if self.settings.quality == Quality::AudioMp3 && self.audio_picks.len() > 1 {
+                ui.colored_label(
+                    egui::Color32::from_rgb(240, 180, 90),
+                    "Для режима MP3 оставьте одну дорожку.",
+                );
+            }
+            if self.audio_picks.len() > 1 && self.settings.container == VideoContainer::Mp4 {
+                ui.small(
+                    "MP4: часть плееров показывает только первую дорожку. \
+                     Для переключения надёжнее MKV.",
+                );
+            }
         }
         ui.separator();
         ui.label(egui::RichText::new("Субтитры").strong());
@@ -905,16 +919,14 @@ impl App {
         }
         let webm = self.settings.quality != Quality::AudioMp3
             && self.settings.container == VideoContainer::Webm;
-        let result = info
-            .audio_option(self.language.as_deref(), self.track.as_deref(), webm)
-            .and_then(|a| {
-                info.selector(
-                    self.resolution.and_then(|i| info.resolutions.get(i)),
-                    self.settings.quality,
-                    self.settings.container,
-                    a.as_ref(),
-                )
-            });
+        let result = info.audio_options(&self.audio_picks, webm).and_then(|a| {
+            info.selector(
+                self.resolution.and_then(|i| info.resolutions.get(i)),
+                self.settings.quality,
+                self.settings.container,
+                &a,
+            )
+        });
         match result {
             Ok(selector) => {
                 ui.collapsing("Технические подробности", |ui| {

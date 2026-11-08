@@ -194,15 +194,47 @@ impl MediaInfo {
             webm_compatible: format.webm_audio(),
         }))
     }
+    /// Уникальные пары «язык, название дорожки» для списка выбора.
+    pub fn audio_pairs(&self) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        for language in self.languages() {
+            for track in self.tracks(&language) {
+                pairs.push((language.clone(), track));
+            }
+        }
+        pairs
+    }
+    /// Дорожки по порядку выбора. Повторяющиеся форматы пропускаются.
+    pub fn audio_options(
+        &self,
+        picks: &[(String, String)],
+        webm: bool,
+    ) -> Result<Vec<AudioOption>, String> {
+        let mut result: Vec<AudioOption> = Vec::new();
+        for (language, track) in picks {
+            if let Some(option) =
+                self.audio_option(Some(language.as_str()), Some(track.as_str()), webm)?
+            {
+                if !result.iter().any(|known| known.id == option.id) {
+                    result.push(option);
+                }
+            }
+        }
+        Ok(result)
+    }
     pub fn selector(
         &self,
         resolution: Option<&Resolution>,
         quality: Quality,
         container: VideoContainer,
-        audio: Option<&AudioOption>,
+        audio: &[AudioOption],
     ) -> Result<String, String> {
         if quality == Quality::AudioMp3 {
+            if audio.len() > 1 {
+                return Err("Для режима «Только аудио (MP3)» можно выбрать одну дорожку.".into());
+            }
             return Ok(audio
+                .first()
                 .map(|a| a.id.clone())
                 .unwrap_or_else(|| "bestaudio/best".into()));
         }
@@ -212,7 +244,7 @@ impl MediaInfo {
                 && resolution.map_or(true, |r| f.height == r.height && f.fps == r.fps)
         };
         let rank = |f: &&Format| (f.height, f.fps);
-        if audio.is_none() {
+        if audio.is_empty() {
             if let Some(best) = self.formats.iter().filter(compatible).max_by_key(rank) {
                 if best.audio {
                     return Ok(best.id.clone());
@@ -230,14 +262,22 @@ impl MediaInfo {
                 f.audio && !f.video && (container != VideoContainer::Webm || f.webm_audio())
             });
         if let Some(video) = video_only {
-            if let Some(id) = audio
-                .map(|a| a.id.as_str())
-                .or_else(|| auto_audio.map(|f| f.id.as_str()))
-            {
-                return Ok(format!("{}+{}", video.id, id));
+            let audio_ids = if audio.is_empty() {
+                auto_audio.map(|f| f.id.clone())
+            } else {
+                Some(
+                    audio
+                        .iter()
+                        .map(|a| a.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join("+"),
+                )
+            };
+            if let Some(ids) = audio_ids {
+                return Ok(format!("{}+{}", video.id, ids));
             }
         }
-        if audio.is_none() {
+        if audio.is_empty() {
             if let Some(combined) = self
                 .formats
                 .iter()
@@ -303,7 +343,7 @@ mod tests {
                 Some(&i.resolutions[1]),
                 Quality::Best,
                 VideoContainer::Mkv,
-                a.as_ref()
+                a.as_slice()
             )
             .unwrap(),
             "v1+a2"
@@ -320,7 +360,7 @@ mod tests {
                 }),
                 Quality::Best,
                 VideoContainer::Mkv,
-                None
+                &[]
             )
             .is_err());
     }
@@ -341,7 +381,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            i.selector(None, Quality::Best, VideoContainer::Mkv, None)
+            i.selector(None, Quality::Best, VideoContainer::Mkv, &[])
                 .unwrap(),
             "18"
         );
@@ -370,6 +410,90 @@ mod subtitle_info_tests {
         let info =
             parse(br#"{"formats":[{"format_id":"18","vcodec":"avc1","acodec":"aac"}]}"#).unwrap();
         assert!(info.subtitles.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod multi_audio_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn info() -> MediaInfo {
+        parse(
+            &serde_json::to_vec(&json!({"formats":[
+                {"format_id":"v1","vcodec":"vp9","acodec":"none","height":720,"fps":30,"ext":"webm"},
+                {"format_id":"v2","vcodec":"vp9","acodec":"none","height":1080,"fps":60,"ext":"webm"},
+                {"format_id":"a1","vcodec":"none","acodec":"opus","language":"ru","format_note":"dub low"},
+                {"format_id":"a2","vcodec":"none","acodec":"opus","language":"ru","format_note":"dub medium"},
+                {"format_id":"a3","vcodec":"none","acodec":"mp4a","language":"en","format_note":"original"}
+            ]}))
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn pick(language: &str, track: &str) -> (String, String) {
+        (language.to_owned(), track.to_owned())
+    }
+
+    #[test]
+    fn pairs_are_unique() {
+        assert_eq!(
+            info().audio_pairs(),
+            vec![pick("en", "original"), pick("ru", "dub")]
+        );
+    }
+
+    #[test]
+    fn options_keep_selection_order_and_skip_repeats() {
+        let i = info();
+        let picks = vec![pick("ru", "dub"), pick("en", "original"), pick("ru", "dub")];
+        let ids: Vec<String> = i
+            .audio_options(&picks, false)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(ids, vec!["a2", "a3"]);
+        assert!(i.audio_options(&[], false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn selector_joins_all_selected_tracks() {
+        let i = info();
+        let picks = vec![pick("ru", "dub"), pick("en", "original")];
+        let audio = i.audio_options(&picks, false).unwrap();
+        assert_eq!(
+            i.selector(
+                Some(&i.resolutions[0]),
+                Quality::Best,
+                VideoContainer::Mkv,
+                &audio
+            )
+            .unwrap(),
+            "v2+a2+a3"
+        );
+    }
+
+    #[test]
+    fn webm_rejects_incompatible_pick() {
+        let picks = vec![pick("ru", "dub"), pick("en", "original")];
+        assert!(info().audio_options(&picks, true).is_err());
+    }
+
+    #[test]
+    fn mp3_selector_rejects_several_tracks() {
+        let i = info();
+        let picks = vec![pick("ru", "dub"), pick("en", "original")];
+        let audio = i.audio_options(&picks, false).unwrap();
+        assert!(i
+            .selector(None, Quality::AudioMp3, VideoContainer::Mkv, &audio)
+            .is_err());
+        assert_eq!(
+            i.selector(None, Quality::AudioMp3, VideoContainer::Mkv, &audio[..1])
+                .unwrap(),
+            "a2"
+        );
     }
 }
 

@@ -46,8 +46,7 @@ pub struct App {
 
     media: Option<crate::media::MediaInfo>,
     resolution: Option<usize>,
-    language: Option<String>,
-    track: Option<String>,
+    audio_picks: Vec<(String, String)>,
     audio_options: Vec<AudioOption>,
     selected_audio: Option<AudioOption>,
     temporary_audio_id: Option<String>,
@@ -102,8 +101,7 @@ impl App {
 
             media: None,
             resolution: None,
-            language: None,
-            track: None,
+            audio_picks: Vec::new(),
             audio_options: Vec::new(),
             selected_audio: None,
             temporary_audio_id: None,
@@ -134,8 +132,7 @@ impl App {
         self.audio_receiver = None;
         self.media = None;
         self.resolution = None;
-        self.language = None;
-        self.track = None;
+        self.audio_picks.clear();
         self.audio_options.clear();
         self.selected_audio = None;
         self.temporary_audio_id = None;
@@ -266,26 +263,25 @@ impl App {
             }
         };
 
+        let mut chosen: Vec<AudioOption> = self.selected_audio.iter().cloned().collect();
+
         let format_override = if urls.len() == 1 && !self.settings.download_playlists {
             if let Some(info) = &self.media {
                 let webm = self.settings.quality != Quality::AudioMp3
                     && self.settings.container == VideoContainer::Webm;
-                self.selected_audio = match info.audio_option(
-                    self.language.as_deref(),
-                    self.track.as_deref(),
-                    webm,
-                ) {
-                    Ok(a) => a,
+                chosen = match info.audio_options(&self.audio_picks, webm) {
+                    Ok(options) => options,
                     Err(e) => {
                         self.notice = e;
                         return;
                     }
                 };
+                self.selected_audio = chosen.first().cloned();
                 match info.selector(
                     self.resolution.and_then(|i| info.resolutions.get(i)),
                     self.settings.quality,
                     self.settings.container,
-                    self.selected_audio.as_ref(),
+                    &chosen,
                 ) {
                     Ok(s) => Some(s),
                     Err(e) => {
@@ -300,9 +296,7 @@ impl App {
             None
         };
 
-        if let Err(error) =
-            rules::validate_request(&self.settings, urls.len(), self.selected_audio.as_ref())
-        {
+        if let Err(error) = rules::validate_request(&self.settings, urls.len(), &chosen) {
             self.notice = error;
             return;
         }
@@ -338,13 +332,22 @@ impl App {
 
         let (urls, duplicates) = rules::dedupe_urls(urls);
 
-        let audio_id = self.selected_audio.as_ref().map(|audio| audio.id.clone());
+        let audio_id = chosen.first().map(|audio| audio.id.clone());
+        let extra_audio_ids: Vec<String> = chosen
+            .iter()
+            .skip(1)
+            .map(|audio| audio.id.clone())
+            .collect();
 
-        let audio_label = self
-            .selected_audio
-            .as_ref()
-            .map(|audio| audio.label.clone())
-            .unwrap_or_else(|| "Автоматически".to_owned());
+        let audio_label = if chosen.is_empty() {
+            "Автоматически".to_owned()
+        } else {
+            chosen
+                .iter()
+                .map(|audio| audio.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
 
         let playlist = self.settings.download_playlists;
         let mut added = 0;
@@ -366,6 +369,7 @@ impl App {
                 container: self.settings.container,
                 playlist,
                 audio_id: audio_id.clone(),
+                extra_audio_ids: extra_audio_ids.clone(),
                 format_override: format_override.clone(),
                 browser: rules::browser_for(&self.settings, &url),
                 proxy: rules::proxy_for(&self.settings, &url),

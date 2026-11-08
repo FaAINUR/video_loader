@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 pub const BROWSERS: [&str; 5] = ["firefox", "chrome", "chromium", "edge", "brave"];
 
+/// Предел звуковых дорожек в одном файле.
+pub const MAX_AUDIO_TRACKS: usize = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Quality {
     Best,
@@ -164,6 +167,7 @@ pub struct DownloadSpec {
     pub container: VideoContainer,
     pub playlist: bool,
     pub audio_id: Option<String>,
+    pub extra_audio_ids: Vec<String>,
     pub format_override: Option<String>,
     pub browser: Option<String>,
     // None — не передавать --proxy; Some("") — напрямую; Some(адрес) — прокси.
@@ -186,6 +190,8 @@ pub struct SavedJob {
     pub container: VideoContainer,
     pub download_playlist: bool,
     pub audio_id: Option<String>,
+    #[serde(default)]
+    pub extra_audio_ids: Vec<String>,
     pub audio_label: String,
     #[serde(default)]
     pub format_override: Option<String>,
@@ -226,6 +232,7 @@ pub fn sample_spec() -> DownloadSpec {
         container: VideoContainer::Mkv,
         playlist: false,
         audio_id: None,
+        extra_audio_ids: Vec::new(),
         format_override: None,
         browser: None,
         proxy: None,

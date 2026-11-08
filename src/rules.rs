@@ -129,7 +129,7 @@ pub fn proxy_for(settings: &Settings, url: &str) -> Option<String> {
 pub fn validate_request(
     settings: &Settings,
     url_count: usize,
-    audio: Option<&AudioOption>,
+    audio: &[AudioOption],
 ) -> Result<(), String> {
     if !valid_proxy(settings.proxy_url.trim()) {
         return Err(PROXY_ERROR.to_owned());
@@ -144,21 +144,27 @@ pub fn validate_request(
             .to_owned());
     }
 
-    if (url_count > 1 || settings.download_playlists) && audio.is_some() {
+    if (url_count > 1 || settings.download_playlists) && !audio.is_empty() {
         return Err("Для группы ссылок и плейлистов нужна \
              автоматическая озвучка. Нажмите «Сбросить»."
             .to_owned());
     }
 
-    if webm_video {
-        if let Some(audio) = audio {
-            if !audio.webm_compatible {
-                return Err("Выбранная дорожка не подходит для WebM. \
-                     Выберите другую, автоматическую озвучку \
-                     или контейнер MKV."
-                    .to_owned());
-            }
-        }
+    if audio.len() > MAX_AUDIO_TRACKS {
+        return Err(format!(
+            "Можно выбрать не больше {MAX_AUDIO_TRACKS} звуковых дорожек."
+        ));
+    }
+
+    if settings.quality == Quality::AudioMp3 && audio.len() > 1 {
+        return Err("Для режима «Только аудио (MP3)» можно выбрать одну дорожку.".to_owned());
+    }
+
+    if webm_video && audio.iter().any(|audio| !audio.webm_compatible) {
+        return Err("Выбранная дорожка не подходит для WebM. \
+             Выберите другую, автоматическую озвучку \
+             или контейнер MKV."
+            .to_owned());
     }
 
     Ok(())
@@ -337,7 +343,7 @@ mod tests {
         let mut s = settings();
         s.proxy_url = "localhost:80".to_owned();
 
-        assert!(validate_request(&s, 1, None).is_err());
+        assert!(validate_request(&s, 1, &[]).is_err());
     }
 
     #[test]
@@ -346,10 +352,10 @@ mod tests {
         s.container = VideoContainer::Webm;
         s.embed_cover = true;
 
-        assert!(validate_request(&s, 1, None).is_err());
+        assert!(validate_request(&s, 1, &[]).is_err());
 
         s.quality = Quality::AudioMp3;
-        assert!(validate_request(&s, 1, None).is_ok());
+        assert!(validate_request(&s, 1, &[]).is_ok());
     }
 
     #[test]
@@ -357,11 +363,11 @@ mod tests {
         let mut s = settings();
         let a = audio(true);
 
-        assert!(validate_request(&s, 1, Some(&a)).is_ok());
-        assert!(validate_request(&s, 2, Some(&a)).is_err());
+        assert!(validate_request(&s, 1, std::slice::from_ref(&a)).is_ok());
+        assert!(validate_request(&s, 2, std::slice::from_ref(&a)).is_err());
 
         s.download_playlists = true;
-        assert!(validate_request(&s, 1, Some(&a)).is_err());
+        assert!(validate_request(&s, 1, std::slice::from_ref(&a)).is_err());
     }
 
     #[test]
@@ -369,8 +375,36 @@ mod tests {
         let mut s = settings();
         s.container = VideoContainer::Webm;
 
-        assert!(validate_request(&s, 1, Some(&audio(false))).is_err());
-        assert!(validate_request(&s, 1, Some(&audio(true))).is_ok());
+        assert!(validate_request(&s, 1, &[audio(false)]).is_err());
+        assert!(validate_request(&s, 1, &[audio(true)]).is_ok());
+    }
+
+    #[test]
+    fn several_audio_tracks_are_limited() {
+        let s = settings();
+        let tracks = vec![audio(true); MAX_AUDIO_TRACKS];
+        assert!(validate_request(&s, 1, &tracks).is_ok());
+
+        let too_many = vec![audio(true); MAX_AUDIO_TRACKS + 1];
+        assert!(validate_request(&s, 1, &too_many).is_err());
+    }
+
+    #[test]
+    fn mp3_accepts_single_audio_track_only() {
+        let mut s = settings();
+        s.quality = Quality::AudioMp3;
+
+        assert!(validate_request(&s, 1, &[audio(true)]).is_ok());
+        assert!(validate_request(&s, 1, &[audio(true), audio(true)]).is_err());
+    }
+
+    #[test]
+    fn webm_rejects_any_incompatible_track() {
+        let mut s = settings();
+        s.container = VideoContainer::Webm;
+
+        assert!(validate_request(&s, 1, &[audio(true), audio(true)]).is_ok());
+        assert!(validate_request(&s, 1, &[audio(true), audio(false)]).is_err());
     }
 
     #[test]
